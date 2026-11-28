@@ -246,6 +246,7 @@ function mapUpstreamError(status, payload) {
 
 async function callGemini({ apiKey, parts }) {
   let attempt = null
+  let chosenModel = REQUESTED_MODEL
   let lastError = null
 
   for (const model of MODEL_CANDIDATES) {
@@ -276,17 +277,19 @@ async function callGemini({ apiKey, parts }) {
       }
     }
 
+    chosenModel = model
+    lastError = null
     break
   }
 
   if (!attempt) {
-    throw lastError || new StudyKitError(502, 'upstream_error', 'No Gemini model could be attempted.')
+    throw new StudyKitError(502, 'upstream_error', 'No Gemini model could be attempted.')
   }
 
   const { response, payload } = attempt
   if (!response.ok) throw lastError || mapUpstreamError(response.status, payload)
 
-  activeModel = model
+  activeModel = chosenModel
 
   const blockReason = payload?.promptFeedback?.blockReason
   if (blockReason) {

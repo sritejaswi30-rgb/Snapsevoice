@@ -5,12 +5,24 @@ import InputCard from './components/InputCard.jsx'
 import StudyOutput from './components/StudyOutput.jsx'
 import { generateStudyKit } from './lib/api.js'
 
+/** "gemini-3.8-flash" → "Gemini 3.8 Flash" for the footer label. */
+function prettifyModel(id) {
+  if (!id) return 'Gemini 2.5 Flash'
+  return id
+    .replace(/^gemini-/i, 'Gemini ')
+    .replace(/-/g, ' ')
+    .replace(/\bflash\b/gi, 'Flash')
+    .replace(/\bpro\b/gi, 'Pro')
+    .trim()
+}
+
 export default function App() {
   const [responseTimeMs, setResponseTimeMs] = useState(0)
   const [studyKit, setStudyKit] = useState(null)
   const [inputMode, setInputMode] = useState('text')
   const [isGenerating, setIsGenerating] = useState(false)
   const [error, setError] = useState(null)
+  const [model, setModel] = useState('')
 
   const handleGenerate = useCallback(async (payload) => {
     setError(null)
@@ -25,6 +37,7 @@ export default function App() {
       setStudyKit(data.studyKit)
       setInputMode(data.inputMode ?? payload.mode)
       setResponseTimeMs(Math.round(Number(data.processingTimeMs) || 0))
+      setModel(data.model || '')
     } catch (err) {
       setError({ message: err?.message || 'Generation failed. Please try again.', code: err?.code })
     } finally {
@@ -64,7 +77,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-white/5 px-4 py-5 text-center text-xs text-slate-600">
-        SynapseVoice · Gemini 2.5 Flash · voice &amp; text study kits
+        SynapseVoice · {prettifyModel(model)} · voice &amp; text study kits
       </footer>
     </div>
   )
