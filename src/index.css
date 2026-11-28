@@ -1,6 +1,44 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --color-ink-950: #070b16;
+  --color-ink-900: #0b1120;
+  --color-ink-850: #0f172a;
+  --color-ink-800: #131c30;
+
+  --shadow-glow: 0 0 0 1px rgba(99, 102, 241, 0.25), 0 20px 60px -25px rgba(79, 70, 229, 0.55);
+
+  --animate-pulse-ring: pulseRing 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-fade-up: fadeUp 0.28s ease-out both;
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes fadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 
 @layer base {
   :root {
@@ -14,7 +52,10 @@
   }
 
   body {
-    @apply bg-ink-950 text-slate-100 antialiased;
+    background-color: var(--color-ink-950);
+    color: #f1f5f9;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
     background-image:
       radial-gradient(60rem 40rem at 15% -10%, rgba(99, 102, 241, 0.16), transparent 60%),
       radial-gradient(50rem 35rem at 85% 0%, rgba(14, 165, 233, 0.12), transparent 55%),
@@ -23,17 +64,23 @@
   }
 
   ::selection {
-    @apply bg-indigo-500/40 text-white;
+    background-color: rgba(99, 102, 241, 0.4);
+    color: #fff;
   }
 
   *:focus-visible {
-    @apply outline-none ring-2 ring-indigo-400/70 ring-offset-2 ring-offset-ink-950;
+    outline: none;
+    box-shadow:
+      0 0 0 2px var(--color-ink-950),
+      0 0 0 4px rgba(129, 140, 248, 0.7);
+    border-radius: 0.75rem;
   }
 }
 
 @layer components {
   .surface {
-    @apply rounded-2xl border border-white/10 bg-white/[0.035] shadow-[0_24px_60px_-40px_rgba(2,6,23,0.9)] backdrop-blur-sm;
+    @apply rounded-2xl border border-white/10 bg-white/[0.035] backdrop-blur-sm;
+    box-shadow: 0 24px 60px -40px rgba(2, 6, 23, 0.9);
   }
 
   .ghost-btn {
@@ -41,7 +88,6 @@
   }
 }
 
-/* Dark-friendly native audio controls */
 audio {
   color-scheme: dark;
 }
