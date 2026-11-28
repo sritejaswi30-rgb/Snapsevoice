@@ -1,31 +1,70 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { AlertTriangle, X } from 'lucide-react'
 import Header from './components/Header.jsx'
 import InputCard from './components/InputCard.jsx'
 import StudyOutput from './components/StudyOutput.jsx'
+import { generateStudyKit } from './lib/api.js'
 
 export default function App() {
-  // Measured end-to-end generation latency; wired to the API response in the next step.
-  const [responseTimeMs] = useState(0)
-  const [lastRequest, setLastRequest] = useState(null)
+  const [responseTimeMs, setResponseTimeMs] = useState(0)
+  const [studyKit, setStudyKit] = useState(null)
+  const [inputMode, setInputMode] = useState('text')
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [error, setError] = useState(null)
 
-  const handleGenerate = (payload) => {
-    setLastRequest({
-      ...payload,
-      wordCount: payload.text ? payload.text.trim().split(/\s+/).length : 0,
-    })
-  }
+  const handleGenerate = useCallback(async (payload) => {
+    setError(null)
+    setIsGenerating(true)
+    try {
+      const data = await generateStudyKit({
+        mode: payload.mode,
+        text: payload.text,
+        audio: payload.audio,
+        mimeType: payload.mimeType,
+      })
+      setStudyKit(data.studyKit)
+      setInputMode(data.inputMode ?? payload.mode)
+      setResponseTimeMs(Math.round(Number(data.processingTimeMs) || 0))
+    } catch (err) {
+      setError({ message: err?.message || 'Generation failed. Please try again.', code: err?.code })
+    } finally {
+      setIsGenerating(false)
+    }
+  }, [])
 
   return (
     <div className="flex min-h-screen flex-col">
-      <Header responseTimeMs={responseTimeMs} />
+      <Header responseTimeMs={responseTimeMs} isGenerating={isGenerating} />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-        <InputCard onGenerate={handleGenerate} />
-        <StudyOutput lastRequest={lastRequest} />
+        <InputCard onGenerate={handleGenerate} isGenerating={isGenerating} />
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-3 rounded-2xl border border-rose-400/25 bg-rose-400/10 px-4 py-3.5 text-sm text-rose-100"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+            <div className="flex-1">
+              <p className="font-medium text-rose-200">Study kit generation failed</p>
+              <p className="mt-0.5 text-rose-100/80">{error.message}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              aria-label="Dismiss error"
+              className="rounded-lg p-1 text-rose-200/70 transition hover:bg-rose-400/10 hover:text-rose-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        <StudyOutput studyKit={studyKit} isGenerating={isGenerating} inputMode={inputMode} />
       </main>
 
       <footer className="border-t border-white/5 px-4 py-5 text-center text-xs text-slate-600">
-        SynapseVoice · frontend preview · backend generation coming next
+        SynapseVoice · Gemini 2.5 Flash · voice &amp; text study kits
       </footer>
     </div>
   )

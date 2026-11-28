@@ -1,6 +1,7 @@
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { generateStudyKit, StudyKitError } from './studyKit.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const distDir = path.join(__dirname, '..', 'dist')
@@ -9,9 +10,61 @@ const PORT = Number(process.env.PORT) || 3000
 const app = express()
 app.disable('x-powered-by')
 
-// Health endpoint; the study-kit generation API will live alongside it.
+// Audio arrives as base64 JSON, so the default 100kb body limit is far too small.
+app.use('/api', express.json({ limit: '25mb' }))
+
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'synapsevoice', version: '0.1.0' })
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({
+    status: 'ok',
+    service: 'synapsevoice',
+    version: '0.2.0',
+    model: 'gemini-2.5-flash',
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+  })
+})
+
+/**
+ * POST /api/generate-study-kit
+ * Body: { text } | { audioBase64, mimeType }
+ * Returns: { studyKit, processingTimeMs, inputMode }
+ */
+app.post('/api/generate-study-kit', async (req, res) => {
+  const startedAt = Date.now()
+  res.setHeader('Cache-Control', 'no-store')
+
+  try {
+    const { studyKit, inputMode } = await generateStudyKit(req.body)
+    res.json({
+      studyKit,
+      processingTimeMs: Date.now() - startedAt,
+      inputMode,
+    })
+  } catch (error) {
+    const status = error instanceof StudyKitError ? error.status : 500
+    const code = error instanceof StudyKitError ? error.code : 'internal_error'
+    const message =
+      error instanceof StudyKitError
+        ? error.message
+        : 'Unexpected server error while generating the study kit.'
+
+    if (!(error instanceof StudyKitError)) {
+      console.error('[generate-study-kit] unhandled error:', error)
+    }
+
+    res.status(status).json({ error: { code, message } })
+  }
+})
+
+// Malformed/oversized JSON bodies get a JSON error instead of Express' HTML page.
+app.use('/api', (error, _req, res, _next) => {
+  const status = error?.status || error?.statusCode || 500
+  const code = error?.type === 'entity.too.large' ? 'payload_too_large' : 'invalid_request'
+  const message =
+    error?.type === 'entity.too.large'
+      ? 'The uploaded audio is too large. Record a shorter clip.'
+      : 'The request body could not be parsed as JSON.'
+  res.status(status >= 400 && status < 600 ? status : 400).json({ error: { code, message } })
 })
 
 app.use(
