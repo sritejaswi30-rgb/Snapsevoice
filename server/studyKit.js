@@ -17,6 +17,10 @@ const MODEL_CANDIDATES = [
 ]
 const GEMINI_TIMEOUT_MS = 90_000
 
+// Model is gone, or temporarily overloaded → another candidate may still answer.
+const RETRYABLE_STATUS = new Set([500, 502, 503, 504])
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 const geminiUrl = (model) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
 
@@ -241,6 +245,13 @@ function mapUpstreamError(status, payload) {
   if (status === 400) {
     return new StudyKitError(400, 'upstream_invalid_request', message)
   }
+  if (RETRYABLE_STATUS.has(status)) {
+    return new StudyKitError(
+      503,
+      'upstream_overloaded',
+      'Gemini is temporarily overloaded and could not answer. Please try again in a moment.',
+    )
+  }
   return new StudyKitError(502, 'upstream_error', `Gemini error ${status}: ${message}`)
 }
 
@@ -267,14 +278,23 @@ async function callGemini({ apiKey, parts }) {
       }
     }
 
-    // Retired / unknown model for this key → try the next supported candidate.
-    if (attempt.response.status === 404) {
-      const detail = attempt.payload?.error?.message || ''
-      if (!detail || /no longer available|not found|does not exist|not supported|invalid model/i.test(detail)) {
-        lastError = mapUpstreamError(404, attempt.payload)
-        console.warn(`[gemini] ${model} unavailable, trying next candidate — ${detail}`)
-        continue
-      }
+    // Overloaded model (5xx): one short retry before falling back to the next candidate.
+    if (RETRYABLE_STATUS.has(attempt.response.status)) {
+      await sleep(700)
+      attempt = await requestGemini({ apiKey, parts, model, withThinkingConfig: false })
+    }
+
+    const status = attempt.response.status
+    const detail = attempt.payload?.error?.message || ''
+    const modelMissing =
+      status === 404 &&
+      (!detail || /no longer available|not found|does not exist|not supported|invalid model/i.test(detail))
+
+    // Retired model or saturated capacity → try the next supported candidate.
+    if (modelMissing || RETRYABLE_STATUS.has(status)) {
+      lastError = mapUpstreamError(status, attempt.payload)
+      console.warn(`[gemini] ${model} → ${status}, trying next candidate — ${detail}`)
+      continue
     }
 
     chosenModel = model
