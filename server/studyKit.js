@@ -13,9 +13,15 @@
 // so a supported fallback serves the request when the requested one is gone.
 const REQUESTED_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
 const MODEL_CANDIDATES = [
-  ...new Set([REQUESTED_MODEL, 'gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest']),
+  ...new Set([
+    REQUESTED_MODEL,
+    'gemini-2.5-flash',
+    'gemini-3.8-flash',
+    'gemini-3.1-flash-lite',
+    'gemini-2.5-flash-lite',
+  ]),
 ]
-const GEMINI_TIMEOUT_MS = 90_000
+const GEMINI_TIMEOUT_MS = 45_000
 
 // Model is gone, or temporarily overloaded → another candidate may still answer.
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504])
@@ -264,10 +270,17 @@ async function callGemini({ apiKey, parts }) {
     try {
       attempt = await requestGemini({ apiKey, parts, model, withThinkingConfig: true })
     } catch (error) {
-      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-        throw new StudyKitError(504, 'upstream_timeout', 'Gemini did not answer in time. Try a shorter input.')
-      }
-      throw new StudyKitError(502, 'upstream_unreachable', `Could not reach Gemini: ${error?.message || 'network error'}.`)
+      // A stalled candidate must not abort the chain: fall through to the next model.
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError'
+      lastError = new StudyKitError(
+        timedOut ? 504 : 502,
+        timedOut ? 'upstream_timeout' : 'upstream_unreachable',
+        timedOut
+          ? 'Gemini did not answer in time. Try a shorter input.'
+          : `Could not reach Gemini: ${error?.message || 'network error'}.`,
+      )
+      console.warn(`[gemini] ${model} request failed — ${error?.message || error}`)
+      continue
     }
 
     // Older API surfaces reject thinkingConfig; retry once without it.
@@ -281,7 +294,17 @@ async function callGemini({ apiKey, parts }) {
     // Overloaded model (5xx): one short retry before falling back to the next candidate.
     if (RETRYABLE_STATUS.has(attempt.response.status)) {
       await sleep(700)
-      attempt = await requestGemini({ apiKey, parts, model, withThinkingConfig: false })
+      try {
+        attempt = await requestGemini({ apiKey, parts, model, withThinkingConfig: false })
+      } catch (error) {
+        lastError = new StudyKitError(
+          503,
+          'upstream_overloaded',
+          'Gemini is temporarily overloaded and could not answer. Please try again in a moment.',
+        )
+        console.warn(`[gemini] ${model} retry failed — ${error?.message || error}`)
+        continue
+      }
     }
 
     const status = attempt.response.status
