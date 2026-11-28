@@ -9,9 +9,23 @@
  * The API key is read from process.env.GEMINI_API_KEY only — it never reaches the client.
  */
 
-const GEMINI_MODEL = 'gemini-2.5-flash'
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`
+// The requested model is tried first; Gemini retires models for new API keys,
+// so a supported fallback serves the request when the requested one is gone.
+const REQUESTED_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+const MODEL_CANDIDATES = [
+  ...new Set([REQUESTED_MODEL, 'gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest']),
+]
 const GEMINI_TIMEOUT_MS = 90_000
+
+const geminiUrl = (model) =>
+  `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
+
+let activeModel = REQUESTED_MODEL
+
+/** The model that actually served the most recent successful generation. */
+export function getActiveModel() {
+  return activeModel
+}
 
 const MAX_AUDIO_BYTES = 18 * 1024 * 1024 // Gemini inline_data ceiling is ~20 MB
 const MAX_TEXT_CHARS = 60_000
@@ -177,7 +191,7 @@ export function parseInput(body) {
 /* Gemini call                                                         */
 /* ------------------------------------------------------------------ */
 
-async function requestGemini({ apiKey, parts, withThinkingConfig }) {
+async function requestGemini({ apiKey, parts, model, withThinkingConfig }) {
   const generationConfig = {
     responseMimeType: 'application/json',
     responseSchema: RESPONSE_SCHEMA,
@@ -187,7 +201,7 @@ async function requestGemini({ apiKey, parts, withThinkingConfig }) {
   // 2.5 Flash thinks by default; the kit is structured output, so skip it for latency.
   if (withThinkingConfig) generationConfig.thinkingConfig = { thinkingBudget: 0 }
 
-  const response = await fetch(GEMINI_URL, {
+  const response = await fetch(geminiUrl(model), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -231,26 +245,48 @@ function mapUpstreamError(status, payload) {
 }
 
 async function callGemini({ apiKey, parts }) {
-  let attempt
-  try {
-    attempt = await requestGemini({ apiKey, parts, withThinkingConfig: true })
-  } catch (error) {
-    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-      throw new StudyKitError(504, 'upstream_timeout', 'Gemini did not answer in time. Try a shorter input.')
+  let attempt = null
+  let lastError = null
+
+  for (const model of MODEL_CANDIDATES) {
+    try {
+      attempt = await requestGemini({ apiKey, parts, model, withThinkingConfig: true })
+    } catch (error) {
+      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        throw new StudyKitError(504, 'upstream_timeout', 'Gemini did not answer in time. Try a shorter input.')
+      }
+      throw new StudyKitError(502, 'upstream_unreachable', `Could not reach Gemini: ${error?.message || 'network error'}.`)
     }
-    throw new StudyKitError(502, 'upstream_unreachable', `Could not reach Gemini: ${error?.message || 'network error'}.`)
+
+    // Older API surfaces reject thinkingConfig; retry once without it.
+    if (!attempt.response.ok && attempt.response.status === 400) {
+      const detail = attempt.payload?.error?.message || ''
+      if (/thinking/i.test(detail)) {
+        attempt = await requestGemini({ apiKey, parts, model, withThinkingConfig: false })
+      }
+    }
+
+    // Retired / unknown model for this key → try the next supported candidate.
+    if (attempt.response.status === 404) {
+      const detail = attempt.payload?.error?.message || ''
+      if (!detail || /no longer available|not found|does not exist|not supported|invalid model/i.test(detail)) {
+        lastError = mapUpstreamError(404, attempt.payload)
+        console.warn(`[gemini] ${model} unavailable, trying next candidate — ${detail}`)
+        continue
+      }
+    }
+
+    break
   }
 
-  // Older API surfaces reject thinkingConfig; retry once without it.
-  if (!attempt.response.ok && attempt.response.status === 400) {
-    const detail = attempt.payload?.error?.message || ''
-    if (/thinking/i.test(detail)) {
-      attempt = await requestGemini({ apiKey, parts, withThinkingConfig: false })
-    }
+  if (!attempt) {
+    throw lastError || new StudyKitError(502, 'upstream_error', 'No Gemini model could be attempted.')
   }
 
   const { response, payload } = attempt
-  if (!response.ok) throw mapUpstreamError(response.status, payload)
+  if (!response.ok) throw lastError || mapUpstreamError(response.status, payload)
+
+  activeModel = model
 
   const blockReason = payload?.promptFeedback?.blockReason
   if (blockReason) {
@@ -472,11 +508,12 @@ async function attachSectionImages(notes) {
  */
 export async function probeGemini() {
   const apiKey = process.env.GEMINI_API_KEY
-  if (!apiKey) return { ok: false, reason: 'missing_api_key', model: GEMINI_MODEL }
+  if (!apiKey) return { ok: false, reason: 'missing_api_key', model: REQUESTED_MODEL }
 
   const result = {
     ok: false,
-    model: GEMINI_MODEL,
+    model: REQUESTED_MODEL,
+    candidates: MODEL_CANDIDATES,
     modelListed: null,
     availableGeminiModels: [],
     generateStatus: null,
@@ -506,7 +543,9 @@ export async function probeGemini() {
     const names = (listData?.models ?? []).map((entry) =>
       String(entry?.name || '').replace(/^models\//, ''),
     )
-    result.modelListed = names.includes(GEMINI_MODEL)
+    const usable = MODEL_CANDIDATES.filter((candidate) => names.includes(candidate))
+    result.modelListed = usable.length > 0
+    result.usableCandidates = usable
     result.availableGeminiModels = names.filter((name) => name.startsWith('gemini')).slice(0, 12)
   } catch (error) {
     result.message = `model list request failed: ${error?.message || error}`
@@ -515,7 +554,8 @@ export async function probeGemini() {
 
   // 2. Does an actual generateContent call succeed?
   try {
-    const genRes = await fetch(GEMINI_URL, {
+    const probeModel = (result.usableCandidates && result.usableCandidates[0]) || REQUESTED_MODEL
+    const genRes = await fetch(geminiUrl(probeModel), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
@@ -526,6 +566,7 @@ export async function probeGemini() {
     })
     const genText = await genRes.text()
     result.generateStatus = genRes.status
+    result.generateModel = probeModel
 
     if (genRes.ok) {
       result.ok = true

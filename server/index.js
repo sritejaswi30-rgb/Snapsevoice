@@ -1,7 +1,7 @@
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { generateStudyKit, probeGemini, StudyKitError } from './studyKit.js'
+import { generateStudyKit, getActiveModel, probeGemini, StudyKitError } from './studyKit.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const distDir = path.join(__dirname, '..', 'dist')
@@ -19,7 +19,8 @@ app.get('/api/health', (_req, res) => {
     status: 'ok',
     service: 'synapsevoice',
     version: '0.2.0',
-    model: 'gemini-2.5-flash',
+    model: getActiveModel(),
+    requestedModel: 'gemini-2.5-flash',
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
   })
 })
@@ -53,6 +54,7 @@ app.post('/api/generate-study-kit', async (req, res) => {
       studyKit,
       processingTimeMs: Date.now() - startedAt,
       inputMode,
+      model: getActiveModel(),
     })
   } catch (error) {
     const status = error instanceof StudyKitError ? error.status : 500
