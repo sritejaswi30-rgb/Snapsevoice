@@ -1,0 +1,39 @@
+import { AudioLines, Activity, Sparkles } from 'lucide-react'
+
+/**
+ * Top bar: app identity on the left, live status badge on the right.
+ * `responseTimeMs` is the last measured end-to-end generation latency.
+ */
+export default function Header({ responseTimeMs = 0 }) {
+  return (
+    <header className="sticky top-0 z-30 border-b border-white/10 bg-ink-950/70 backdrop-blur-xl">
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex items-center gap-3">
+          <span className="relative grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-sky-500 shadow-glow">
+            <AudioLines className="h-5 w-5 text-white" strokeWidth={2.2} />
+          </span>
+          <div className="leading-tight">
+            <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight text-white sm:text-xl">
+              SynapseVoice
+              <Sparkles className="h-4 w-4 text-indigo-300/80" />
+            </h1>
+            <p className="hidden text-xs text-slate-400 sm:block">
+              Voice &amp; text study kits, generated in one pass
+            </p>
+          </div>
+        </div>
+
+        <div
+          className="flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1.5 text-xs font-medium text-emerald-300 sm:px-4 sm:text-sm"
+          aria-live="polite"
+          aria-label={`Response Time: ${responseTimeMs} milliseconds`}
+        >
+          <Activity className="h-3.5 w-3.5" />
+          <span className="whitespace-nowrap">
+            Response Time: <span className="font-semibold text-emerald-200">{responseTimeMs}ms</span>
+          </span>
+        </div>
+      </div>
+    </header>
+  )
+}
