@@ -1,7 +1,7 @@
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { generateStudyKit, StudyKitError } from './studyKit.js'
+import { generateStudyKit, probeGemini, StudyKitError } from './studyKit.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const distDir = path.join(__dirname, '..', 'dist')
@@ -22,6 +22,20 @@ app.get('/api/health', (_req, res) => {
     model: 'gemini-2.5-flash',
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
   })
+})
+
+/**
+ * GET /api/diagnostics/gemini
+ * Reports whether the configured key can authenticate and generate.
+ * Returns sanitised upstream detail only — never the key.
+ */
+app.get('/api/diagnostics/gemini', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  try {
+    res.json(await probeGemini())
+  } catch (error) {
+    res.status(500).json({ ok: false, message: String(error?.message || error) })
+  }
 })
 
 /**
@@ -48,7 +62,10 @@ app.post('/api/generate-study-kit', async (req, res) => {
         ? error.message
         : 'Unexpected server error while generating the study kit.'
 
-    if (!(error instanceof StudyKitError)) {
+    // Log every failure so upstream causes are visible in the runtime logs.
+    if (error instanceof StudyKitError) {
+      console.error(`[generate-study-kit] ${code} (${status}): ${message}`)
+    } else {
       console.error('[generate-study-kit] unhandled error:', error)
     }
 

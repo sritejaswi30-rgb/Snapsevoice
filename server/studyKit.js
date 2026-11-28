@@ -462,6 +462,90 @@ async function attachSectionImages(notes) {
  * Generate a study kit from validated input.
  * @returns {Promise<{ studyKit: object, inputMode: 'text'|'voice' }>}
  */
+/* ------------------------------------------------------------------ */
+/* Diagnostics — proves whether the configured key can reach the model */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Probes the configured key against the live Gemini API.
+ * Returns sanitised diagnostics only: never the key itself.
+ */
+export async function probeGemini() {
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!apiKey) return { ok: false, reason: 'missing_api_key', model: GEMINI_MODEL }
+
+  const result = {
+    ok: false,
+    model: GEMINI_MODEL,
+    modelListed: null,
+    availableGeminiModels: [],
+    generateStatus: null,
+    message: null,
+  }
+
+  // 1. Can we authenticate at all, and is the model offered to this key?
+  try {
+    const listRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(20_000),
+    })
+    const listText = await listRes.text()
+    let listData = null
+    try {
+      listData = JSON.parse(listText)
+    } catch {
+      listData = null
+    }
+
+    if (!listRes.ok) {
+      result.listStatus = listRes.status
+      result.message = listData?.error?.message || listText.slice(0, 300)
+      return result
+    }
+
+    const names = (listData?.models ?? []).map((entry) =>
+      String(entry?.name || '').replace(/^models\//, ''),
+    )
+    result.modelListed = names.includes(GEMINI_MODEL)
+    result.availableGeminiModels = names.filter((name) => name.startsWith('gemini')).slice(0, 12)
+  } catch (error) {
+    result.message = `model list request failed: ${error?.message || error}`
+    return result
+  }
+
+  // 2. Does an actual generateContent call succeed?
+  try {
+    const genRes = await fetch(GEMINI_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: 'Reply with the single word: ok' }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 16 },
+      }),
+      signal: AbortSignal.timeout(30_000),
+    })
+    const genText = await genRes.text()
+    result.generateStatus = genRes.status
+
+    if (genRes.ok) {
+      result.ok = true
+      result.sampleReply = genText.slice(0, 160)
+    } else {
+      let genData = null
+      try {
+        genData = JSON.parse(genText)
+      } catch {
+        genData = null
+      }
+      result.message = genData?.error?.message || genText.slice(0, 300)
+    }
+  } catch (error) {
+    result.message = `generateContent request failed: ${error?.message || error}`
+  }
+
+  return result
+}
+
 export async function generateStudyKit(body) {
   const apiKey = process.env.GEMINI_API_KEY
   const input = parseInput(body)
