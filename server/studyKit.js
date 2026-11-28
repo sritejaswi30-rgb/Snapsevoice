@@ -15,10 +15,10 @@ const REQUESTED_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash'
 const MODEL_CANDIDATES = [
   ...new Set([
     REQUESTED_MODEL,
-    'gemini-2.5-flash',
-    'gemini-3.8-flash',
     'gemini-3.1-flash-lite',
+    'gemini-3.8-flash',
     'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
   ]),
 ]
 const GEMINI_TIMEOUT_MS = 45_000
