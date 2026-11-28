@@ -1,5 +1,10 @@
 import { useRef, useState } from 'react'
-import { FileText, Workflow, Layers, ListChecks, Film, Construction } from 'lucide-react'
+import { FileText, Workflow, Layers, ListChecks, Film, Sparkles, Loader2 } from 'lucide-react'
+import NotesView from './views/NotesView.jsx'
+import FlowchartView from './views/FlowchartView.jsx'
+import FlashcardsView from './views/FlashcardsView.jsx'
+import QuizView from './views/QuizView.jsx'
+import SlidesView from './views/SlidesView.jsx'
 
 export const OUTPUT_TABS = [
   {
@@ -54,16 +59,54 @@ function EmptyState({ tab }) {
       <h3 className="mt-4 text-base font-semibold text-white">{tab.heading}</h3>
       <p className="mt-1.5 max-w-md text-sm leading-relaxed text-slate-400">{tab.description}</p>
       <p className="mt-4 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-slate-500">
-        <Construction className="h-3.5 w-3.5" />
+        <Sparkles className="h-3.5 w-3.5" />
         {tab.hint}
       </p>
-      <p className="mt-5 text-xs text-slate-600">Waiting on the Node.js generation API</p>
+      <p className="mt-5 text-xs text-slate-600">
+        Add your material above, then generate a kit to fill this tab.
+      </p>
     </div>
   )
 }
 
-/** Five-tab study output area. Content is intentionally empty until the API exists. */
-export default function StudyOutput({ lastRequest }) {
+function LoadingState({ inputMode }) {
+  return (
+    <div className="animate-fade-up rounded-2xl border border-white/10 bg-white/[0.03] px-6 py-12 text-center">
+      <span className="relative mx-auto grid h-14 w-14 place-items-center">
+        <span className="absolute inset-0 rounded-full bg-indigo-500/25 blur-xl" aria-hidden="true" />
+        <Loader2 className="relative h-8 w-8 animate-spin text-indigo-300" strokeWidth={1.8} />
+      </span>
+      <p role="status" className="mt-4 text-base font-semibold text-white">
+        Generating your study kit
+      </p>
+      <p className="mt-1 text-sm text-slate-400">
+        {inputMode === 'voice'
+          ? 'Listening to your recording, then writing notes, diagram, cards and quiz…'
+          : 'Reading your notes, then writing the diagram, flashcards and quiz…'}
+      </p>
+      <div className="mx-auto mt-6 grid max-w-xl gap-2">
+        {[0, 1, 2].map((row) => (
+          <div
+            key={row}
+            className="h-3 animate-pulse rounded-full bg-white/[0.06]"
+            style={{ width: `${100 - row * 12}%`, animationDelay: `${row * 120}ms` }}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function TabContent({ tabId, studyKit }) {
+  if (tabId === 'notes') return <NotesView studyKit={studyKit} />
+  if (tabId === 'flowchart') return <FlowchartView diagram={studyKit.mermaidDiagram} />
+  if (tabId === 'flashcards') return <FlashcardsView flashcards={studyKit.flashcards} />
+  if (tabId === 'quiz') return <QuizView quiz={studyKit.quiz} />
+  return <SlidesView slides={studyKit.slides} title={studyKit.title} />
+}
+
+/** Five-tab study output area backed by the generation API. */
+export default function StudyOutput({ studyKit = null, isGenerating = false, inputMode = 'text' }) {
   const [active, setActive] = useState(OUTPUT_TABS[0].id)
   const tabRefs = useRef([])
   const activeTab = OUTPUT_TABS.find((tab) => tab.id === active) ?? OUTPUT_TABS[0]
@@ -81,6 +124,12 @@ export default function StudyOutput({ lastRequest }) {
     tabRefs.current[next]?.focus()
   }
 
+  const statusLabel = isGenerating
+    ? 'Generating…'
+    : studyKit
+      ? `Ready · ${inputMode === 'voice' ? 'voice' : 'text'} input`
+      : 'Empty state · no kit generated'
+
   return (
     <section className="surface mt-6 p-5 sm:p-7" aria-labelledby="output-heading">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
@@ -88,24 +137,18 @@ export default function StudyOutput({ lastRequest }) {
           <h2 id="output-heading" className="text-base font-semibold text-white sm:text-lg">
             Study output
           </h2>
-          <p className="mt-0.5 text-sm text-slate-400">
-            Five formats generated from a single input.
-          </p>
+          <p className="mt-0.5 text-sm text-slate-400">Five formats generated from a single input.</p>
         </div>
-        <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-slate-500">
-          Empty state · no kit generated
+        <span
+          className={`rounded-full border px-3 py-1 text-xs ${
+            studyKit
+              ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300'
+              : 'border-white/10 bg-white/[0.04] text-slate-500'
+          }`}
+        >
+          {statusLabel}
         </span>
       </div>
-
-      {lastRequest && (
-        <p className="mb-5 rounded-xl border border-indigo-400/25 bg-indigo-500/10 px-3.5 py-2.5 text-sm text-indigo-100">
-          Captured {lastRequest.mode === 'voice' ? 'a voice note' : 'text notes'} —{' '}
-          {lastRequest.mode === 'voice'
-            ? `${lastRequest.durationSeconds}s of audio`
-            : `${lastRequest.wordCount} words`}
-          . Generation wires up in the next step (Node.js API), so the tabs below stay as placeholders.
-        </p>
-      )}
 
       <div
         role="tablist"
@@ -142,13 +185,14 @@ export default function StudyOutput({ lastRequest }) {
         })}
       </div>
 
-      <div
-        role="tabpanel"
-        id={`panel-${activeTab.id}`}
-        aria-labelledby={`tab-${activeTab.id}`}
-        className="mt-5"
-      >
-        <EmptyState tab={activeTab} />
+      <div role="tabpanel" id={`panel-${activeTab.id}`} aria-labelledby={`tab-${activeTab.id}`} className="mt-5">
+        {isGenerating ? (
+          <LoadingState inputMode={inputMode} />
+        ) : studyKit ? (
+          <TabContent tabId={activeTab.id} studyKit={studyKit} />
+        ) : (
+          <EmptyState tab={activeTab} />
+        )}
       </div>
     </section>
   )
